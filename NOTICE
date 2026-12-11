@@ -1,0 +1,35 @@
+CloudZen
+========
+
+CloudZen is an independent, rebranded derivative of two open-source projects,
+both Copyright (c) 2026 mistqkw and licensed under the MIT License:
+
+  cl0udly-mobile   https://github.com/mistqkw/cl0udly-mobile    (android/)
+  cl0udly-desktop  https://github.com/mistqkw/cl0udly-desktop   (desktop/)
+
+CloudZen is NOT affiliated with, endorsed by, or sponsored by the cl0udly
+project, its author, the OpenCode project, or Termux. The names "cl0udly",
+"OpenCode" and "Termux" belong to their respective owners and are used here
+only to describe the origin of the code and the components it runs.
+
+Original work
+-------------
+  cl0udly-mobile  https://github.com/mistqkw/cl0udly-mobile  MIT
+
+Changes made for CloudZen
+-------------------------
+  - one repository holding both apps: android/ and desktop/
+  - new application id (com.sabeel.cloudzen) and Kotlin package
+  - new name, launcher icon and icon set (phone and desktop)
+  - desktop package name, bundle id and window title
+  - self-updater repointed at the CloudZen repository
+  - deep-link scheme changed from cl0udly:// to cloudzen://
+  - upstream vendor links and community channels removed from the app
+  - wordmark, About screen and attribution rewritten
+  - documentation, release notes and CI artefacts renamed
+
+Bundled third-party components
+------------------------------
+See THIRD-PARTY.md. Notably, proot and its helper libraries come from Termux
+and are covered by GPL-2.0 / LGPL-3.0; their source is published by the Termux
+project. CloudZen ships those binaries unmodified.

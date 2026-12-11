@@ -1,0 +1,87 @@
+# Android release: on a v* tag, build both APKs, sign them and attach them to that tag's release.
+#
+# Signing: if the repository secret SIGNING_KEYSTORE_B64 exists it is used, so every release shares
+# one key and users can update in place. Without it a key is generated for this build only — the
+# workflow warns, because the next release will not install over this one.
+name: Release (Android)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release, e.g. v1.0.0-beta.1"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        working-directory: .
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "Using the signing key stored in repository secrets."
+          else
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CloudZen, O=CloudZen, C=IN"
+            echo "::warning::SIGNING_KEYSTORE_B64 is not set: this APK is signed with a key generated for this build. Add the key to repository secrets before the next release, or users will not be able to update in place."
+          fi
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Build
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../main.apk
+          # 32-bit phones: no proot (OpenCode is arm64 only), the app only connects to a computer
+          ./gradlew --no-daemon :app:assembleRelease -Pabi=armeabi-v7a
+          cp app/build/outputs/apk/release/app-release.apk ../armv7.apk
+
+      - name: Publish
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="CloudZen-$TAG.apk"
+          cp main.apk "$APK"
+          V7="CloudZen-$TAG-armv7.apk"
+          cp armv7.apk "$V7" && zip -q "$V7.zip" "$V7"
+          NOTES="docs/releases/$TAG.md"
+          [ -f "$NOTES" ] || echo "CloudZen $TAG" > "$NOTES"
+          # the desktop job publishes to the same release: create it only if it is not there yet,
+          # and let a failed create (the other job won the race) fall through to the upload
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "CloudZen $TAG" --notes-file "$NOTES" || true
+          fi
+          gh release upload "$TAG" "$APK" "$V7.zip" --clobber

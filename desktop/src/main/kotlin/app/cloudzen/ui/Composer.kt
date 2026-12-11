@@ -1,0 +1,727 @@
+package app.cloudzen.ui
+
+import app.cloudzen.data.Levels
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import app.cloudzen.data.Helpers
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.cloudzen.Graph
+import app.cloudzen.data.Pick
+import app.cloudzen.ui.kit.Ic
+import app.cloudzen.ui.kit.Icon
+import app.cloudzen.ui.kit.IconButton
+import app.cloudzen.ui.kit.Pop
+import app.cloudzen.ui.kit.PopDivider
+import app.cloudzen.ui.kit.PopHeader
+import app.cloudzen.ui.kit.PopItem
+import app.cloudzen.ui.kit.Side
+import app.cloudzen.ui.kit.Txt
+import app.cloudzen.ui.kit.hoverTap
+import app.cloudzen.ui.theme.Oc
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
+
+/** What the input is doing right now: the mascot looks down at it while someone types. */
+object ComposerState {
+    var typing by mutableStateOf(false)
+}
+
+/** One suggestion under "/" or "@". */
+private data class Suggest(val insert: String, val label: String, val sub: String?, val ic: Ic)
+
+/**
+ * The input. [big] is the home screen's (text on top, tools under it); the chat's is the measured
+ * one-row field (56 px, radius 14) with the model and the permission mode under it on the right.
+ * "/" lists slash commands, "@" finds files in the project, "+" adds files, folders, skills.
+ */
+@Composable
+fun Composer(
+    big: Boolean,
+    busy: Boolean,
+    onSend: (String, List<String>) -> Unit,
+    onStop: () -> Unit = {},
+    placeholder: String = "How can I help you today?",
+    modifier: Modifier = Modifier,
+    directory: String? = null,
+    sessionId: String? = null,
+    below: @Composable (() -> Unit)? = null,
+    /** The chat whose unsent text is kept: it comes back when you return, even after a restart. */
+    draftKey: String? = null,
+    /** Over the chat, which shows a little through it. */
+    floating: Boolean = false,
+) {
+    val c = Oc.c
+    var value by remember(draftKey) { mutableStateOf(draftKey?.let { Graph.prefs.draft(it) }.orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
+    if (draftKey != null) {
+        LaunchedEffect(draftKey) { snapshotFlow { value.text }.collectLatest { delay(300); Graph.prefs.setDraft(draftKey, it) } }
+        androidx.compose.runtime.DisposableEffect(draftKey) { onDispose { Graph.prefs.setDraft(draftKey, value.text) } }
+    }
+    var focused by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val border by animateColorAsState(if (focused) c.textDim.copy(alpha = 0.6f) else c.border, tween(120), label = "border")
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(ComposerPrefill.text) {
+        val t = ComposerPrefill.text ?: return@LaunchedEffect
+        value = TextFieldValue(t, TextRange(t.length)); ComposerPrefill.text = null
+        runCatching { focus.requestFocus() }
+    }
+    LaunchedEffect(value.text, focused) { ComposerState.typing = focused && value.text.isNotEmpty() }
+
+    // the word under the cursor decides the suggestions: "/cmd" at the start, "@file" anywhere
+    val word = remember(value) {
+        val t = value.text; val at = value.selection.start.coerceIn(0, t.length)
+        val start = t.lastIndexOfAny(charArrayOf(' ', '\n'), (at - 1).coerceAtLeast(0)).let { if (it < 0 || at == 0) 0 else it + 1 }
+        if (start <= at) t.substring(start, at) to start else "" to at
+    }
+    var files by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(word.first) {
+        if (word.first.startsWith("@") && word.first.length >= 2) {
+            delay(120)
+            files = runCatching { Graph.api.findFiles(word.first.drop(1), directory) }.getOrDefault(emptyList())
+        } else files = emptyList()
+    }
+    val suggestions = remember(word, files, Graph.hub.commands) {
+        val w = word.first
+        when {
+            w.startsWith("/") && word.second == 0 && !value.text.contains(' ') -> (
+                listOf(Suggest("/compact ", "compact", "Summarize the session to free up context", Ic.Layers)) +
+                    Graph.hub.commands.map { Suggest("/${it.name} ", it.name, it.description, if (it.source == "skill") Ic.Bulb else Ic.Slash) }
+                ).filter { it.label.startsWith(w.drop(1), true) }.take(10)
+            w.startsWith("@") -> files.map { Suggest("@$it ", it.substringAfterLast('/'), it, iconFor(it)) }
+            else -> emptyList()
+        }
+    }
+    var sel by remember(suggestions) { mutableIntStateOf(0) }
+    fun accept(s: Suggest) {
+        val t = value.text; val start = word.second; val end = value.selection.start
+        val nt = t.substring(0, start) + s.insert + t.substring(end)
+        value = TextFieldValue(nt, TextRange(start + s.insert.length))
+    }
+    fun insert(s: String) {
+        val t = value.text; val at = value.selection.start
+        value = TextFieldValue(t.substring(0, at) + s + t.substring(value.selection.end), TextRange(at + s.length))
+        runCatching { focus.requestFocus() }
+    }
+    fun send() {
+        val t = Draft.withQuotes(value.text.trim())
+        val files = Draft.files.toList()
+        if (t.isEmpty() && files.isEmpty()) return
+        onSend(t, files); value = TextFieldValue(""); Draft.files.clear(); Draft.quotes.clear()
+    }
+    fun attach(paths: List<String>) { Draft.add(paths); runCatching { focus.requestFocus() } }
+    LaunchedEffect(Draft.setText) {
+        val t = Draft.setText ?: return@LaunchedEffect
+        Draft.setText = null
+        value = TextFieldValue(t, TextRange(t.length)); runCatching { focus.requestFocus() }
+    }
+
+    // dictation: the mic listens, stopping it puts the recognized text at the cursor
+    val voice = app.cloudzen.data.Voice
+    val listening = voice.state != app.cloudzen.data.Voice.State.Idle
+    fun said(t: String, thenSend: Boolean) {
+        if (t.isNotBlank()) {
+            val before = value.text.substring(0, value.selection.start)
+            insert(if (before.isNotEmpty() && !before.last().isWhitespace()) " $t" else t)
+        }
+        if (thenSend) send()
+    }
+    fun toggleVoice() {
+        when (voice.state) {
+            app.cloudzen.data.Voice.State.Idle -> voice.start { Graph.hub.toasts.tryEmit(it) }
+            app.cloudzen.data.Voice.State.Listening -> voice.stop({ said(it, false) }, { Graph.hub.toasts.tryEmit(it) })
+            else -> {}
+        }
+    }
+    fun voiceSend() = voice.stop({ said(it, true) }, { Graph.hub.toasts.tryEmit(it) })
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { voice.cancel() } }
+
+    val field = @Composable { mod: Modifier ->
+        // grows line by line instead of jumping; past eight lines it scrolls inside
+        Box(mod.animateContentSize(tween(130)), contentAlignment = Alignment.CenterStart) {
+            if (value.text.isEmpty()) Txt(
+                when (voice.state) { app.cloudzen.data.Voice.State.Listening -> "Listening…"; app.cloudzen.data.Voice.State.Transcribing -> "Writing it down…"; else -> placeholder },
+                size = M.body, color = c.textDim, maxLines = 1, italic = listening,
+            )
+            BasicTextField(
+                value, { value = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (suggestions.isNotEmpty()) when (e.key) {
+                            Key.DirectionDown -> { sel = (sel + 1) % suggestions.size; return@onPreviewKeyEvent true }
+                            Key.DirectionUp -> { sel = (sel - 1 + suggestions.size) % suggestions.size; return@onPreviewKeyEvent true }
+                            Key.Tab, Key.Enter -> { accept(suggestions[sel.coerceIn(0, suggestions.lastIndex)]); return@onPreviewKeyEvent true }
+                            else -> {}
+                        }
+                        when {
+                            // while listening: Enter writes it down and sends, Esc drops the recording
+                            listening && e.key == Key.Enter -> { voiceSend(); true }
+                            listening && e.key == Key.Escape -> { voice.cancel(); true }
+                            e.key == Key.M && e.isCtrlPressed && e.isShiftPressed -> { toggleVoice(); true }
+                            e.key == Key.Enter && e.isShiftPressed -> { insert("\n"); true }
+                            e.key == Key.Enter -> { send(); true }
+                            e.key == Key.U && e.isCtrlPressed -> { Pickers.files { attach(it) }; true }
+                            // a copied picture or files from the file manager become attachments; plain text pastes as usual
+                            e.key == Key.V && e.isCtrlPressed && !e.isShiftPressed -> app.cloudzen.data.Attachments.fromClipboard().let { got -> if (got.isNotEmpty()) { attach(got); true } else false }
+                            else -> false
+                        }
+                    },
+                textStyle = TextStyle(color = c.text, fontSize = M.body, lineHeight = M.bodyLine, fontFamily = Oc.body),
+                cursorBrush = SolidColor(c.accent),
+                maxLines = 8,
+            )
+        }
+    }
+    val shape = Oc.round(if (big) 20.dp else M.composerRadius)
+    // the mic stays put: you can add a few words by voice to what's already typed
+    val micShown = true
+    Column(modifier) {
+        // folder · branch in Code (Settings → Layout); a click opens Git
+        if (Graph.prefs.composerChips && directory != null && directory != app.cloudzen.data.CHAT_DIR) ComposerChips(directory, sessionId, folder = !big)
+        // "/" and "@" suggestions sit right above the field
+        Box(Modifier.fillMaxWidth()) {
+            Pop(suggestions.isNotEmpty() && focused, { value = TextFieldValue(value.text + " ", TextRange(value.text.length + 1)) }, Side.Above, width = 420.dp, focusable = false) {
+                PopHeader(if (word.first.startsWith("/")) "Commands" else "Files")
+                suggestions.forEachIndexed { i, s ->
+                    Box(Modifier.background(if (i == sel) c.surfaceHigh.copy(alpha = 0.6f) else c.surface, Oc.round(8.dp))) {
+                        PopItem(s.label, s.ic, sub = s.sub?.take(90)) { accept(s); runCatching { focus.requestFocus() } }
+                    }
+                }
+            }
+        }
+        if (big) {
+            Column(Modifier.fillMaxWidth().snowLid(if (big) 20.dp else M.composerRadius).clip(shape).background(c.surface).border(1.dp, border, shape).frostEdge(busy, if (big) 20.dp else M.composerRadius).padding(start = 18.dp, end = 12.dp, top = 18.dp, bottom = 12.dp)) {
+                AttachRow()
+                field(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(end = 6.dp))
+                Spacer(Modifier.size(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PlusMenu(::insert, ::attach)
+                    Spacer(Modifier.weight(1f))
+                    MicSlot(micShown) { MicButton(voice.state, ::toggleVoice, { voice.start { Graph.hub.toasts.tryEmit(it) } }, { voice.stop({ said(it, false) }, { Graph.hub.toasts.tryEmit(it) }) }); Spacer(Modifier.width(6.dp)) }
+                    SendButton(busy, value.text.isNotBlank() || Draft.files.isNotEmpty() || Draft.quotes.isNotEmpty(), ::send, onStop, listening, ::voiceSend)
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().snowLid(if (big) 20.dp else M.composerRadius).clip(shape).background(if (floating) c.surface.copy(alpha = 0.95f) else c.surface).border(1.dp, border, shape).frostEdge(busy, if (big) 20.dp else M.composerRadius).animateContentSize(tween(130))) {
+            if (Draft.quotes.isNotEmpty()) Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)) { QuoteRow() }
+            if (Draft.files.isNotEmpty()) Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)) { AttachRow() }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = M.composerHeight).padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlusMenu(::insert, ::attach)
+                Spacer(Modifier.width(8.dp))
+                field(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                SendButton(busy, value.text.isNotBlank() || Draft.files.isNotEmpty() || Draft.quotes.isNotEmpty(), ::send, onStop, listening, ::voiceSend)
+                MicSlot(micShown) { Spacer(Modifier.width(6.dp)); MicButton(voice.state, ::toggleVoice, { voice.start { Graph.hub.toasts.tryEmit(it) } }, { voice.stop({ said(it, false) }, { Graph.hub.toasts.tryEmit(it) }) }) }
+            }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            below?.invoke()
+            Spacer(Modifier.weight(1f))
+            VoiceWave(voice.state)
+            if (sessionId != null) ContextRing(sessionId)
+            ModelPicker()
+            PermissionChip()
+        }
+    }
+}
+
+/**
+ * Send turns into a stop square while the agent works (Claude desktop: same spot). While dictating it's
+ * a plain ↵: it writes the speech down and sends it.
+ */
+@Composable
+private fun SendButton(busy: Boolean, ready: Boolean, onSend: () -> Unit, onStop: () -> Unit, listening: Boolean = false, onVoiceSend: () -> Unit = {}) {
+    val c = Oc.c
+    if (listening) {
+        IconButton(Ic.Return, onVoiceSend, size = 34.dp, icon = 20.dp, tint = c.text)
+        return
+    }
+    val bg by animateColorAsState(if (busy || ready) c.text else c.surfaceHigh, tween(120), label = "send")
+    Box(
+        Modifier.size(34.dp).clip(Oc.pill).background(bg)
+            .hoverTap(Oc.pill) { if (busy && !ready) onStop() else onSend() },
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(busy && !ready, transitionSpec = {
+            // the arrow comes up from below, the stop square grows in place
+            val enter = if (targetState) scaleIn(tween(130), 0.6f) + fadeIn(tween(100))
+            else androidx.compose.animation.slideInVertically(tween(130)) { it / 2 } + fadeIn(tween(100))
+            enter togetherWith (fadeOut(tween(70)) + androidx.compose.animation.scaleOut(tween(70), 0.8f))
+        }, label = "sendIcon") { stop ->
+            if (stop) Icon(Ic.Stop, 14.dp, c.bg) else Icon(Ic.ArrowUp, 18.dp, if (ready) c.bg else c.textDim, stroke = 2f)
+        }
+    }
+}
+
+/** Folds the mic sideways when there's something to send. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.MicSlot(shown: Boolean, content: @Composable () -> Unit) {
+    androidx.compose.animation.AnimatedVisibility(
+        shown,
+        enter = fadeIn(tween(120)) + androidx.compose.animation.expandHorizontally(tween(140)),
+        exit = fadeOut(tween(90)) + androidx.compose.animation.shrinkHorizontally(tween(140)),
+    ) { Row(verticalAlignment = Alignment.CenterVertically) { content() } }
+}
+
+/**
+ * The microphone: click to talk, click again to put the words in the field (Ctrl+Shift+M). With "Hold the
+ * mic" on (Settings → Layout) holding it records and letting go puts the words in.
+ */
+@Composable
+private fun MicButton(state: app.cloudzen.data.Voice.State, onClick: () -> Unit, holdStart: () -> Unit, holdEnd: () -> Unit) {
+    val c = Oc.c
+    val on = state != app.cloudzen.data.Voice.State.Idle
+    // Claude's blue while it listens, whatever the theme's accent is
+    val blue = Color(0xFF5B9CF6)
+    val bg by animateColorAsState(if (on) blue.copy(alpha = 0.18f) else Color.Transparent, tween(120), label = "micBg")
+    val tint by animateColorAsState(if (on) blue else c.textDim, tween(120), label = "mic")
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val hold = Graph.prefs.micHold
+    var held by remember { mutableStateOf(false) }
+    Box(
+        Modifier.size(34.dp).clip(Oc.round(9.dp)).background(bg).hoverTap(Oc.round(9.dp)) {}
+            .pointerInput(hold) {
+                detectTapGestures(onPress = {
+                    held = false
+                    val timer = scope.launch { delay(350); if (hold && state == app.cloudzen.data.Voice.State.Idle) { held = true; holdStart() } }
+                    tryAwaitRelease()
+                    timer.cancel()
+                    if (held) holdEnd() else onClick()
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Ic.Mic, 19.dp, tint)
+    }
+}
+
+/**
+ * Claude's wave under the field while dictating: a dot for each quiet moment, a bar for each loud one,
+ * newest on the right. While the speech is written down, the dots breathe.
+ */
+@Composable
+private fun VoiceWave(state: app.cloudzen.data.Voice.State) {
+    val c = Oc.c
+    val shown = state != app.cloudzen.data.Voice.State.Idle
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(120), label = "wave")
+    if (alpha == 0f) return
+    val levels = app.cloudzen.data.Voice.levels
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "waveT")
+    val breath by t.animateFloat(0.35f, 0.9f, androidx.compose.animation.core.infiniteRepeatable(tween(700), androidx.compose.animation.core.RepeatMode.Reverse), label = "breath")
+    val writing = state == app.cloudzen.data.Voice.State.Transcribing
+    androidx.compose.foundation.Canvas(Modifier.padding(end = 14.dp).width(((app.cloudzen.data.Voice.BARS - 1) * 6 + 2).dp).height(22.dp).graphicsLayer { this.alpha = alpha }) {
+        val w = 2.dp.toPx(); val step = 6.dp.toPx(); val mid = size.height / 2
+        levels.forEachIndexed { i, l ->
+            val h = if (writing) w else maxOf(w, l * size.height)
+            val col = c.textDim.copy(alpha = if (writing) breath else if (l < 0.08f) 0.55f else 0.95f)
+            drawRoundRect(col, androidx.compose.ui.geometry.Offset(i * step, mid - h / 2), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(w / 2))
+        }
+    }
+}
+
+/** "+": files, a folder, slash commands, skills, MCP servers, the agent (Claude desktop's + menu). */
+@Composable
+private fun PlusMenu(insert: (String) -> Unit, attach: (List<String>) -> Unit) {
+    val hub = Graph.hub
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(Ic.Plus, { open = true }, tint = Oc.c.textDim, selected = open)
+        // Settings → Layout: the short menu (files, skills, connectors, the rest under More) or the full one
+        if (Graph.prefs.plusStyle == "popover") Pop(open, { open = false }, Side.Above, minWidth = 250.dp) {
+            PopItem("Add files or photos", Ic.File, hint = "Ctrl+U") { open = false; Pickers.files { attach(it) } }
+            PopItem("Add folder", Ic.Folder) { open = false; Pickers.folder("Add a folder") { attach(listOf(it)) } }
+            PopDivider()
+            PopItem("Skills", Ic.Bulb, submenu = { close ->
+                val skills = hub.skills
+                if (skills.isEmpty()) PopItem("No skills yet", enabled = false)
+                skills.take(20).forEach { s -> PopItem(s.name, sub = s.description?.take(80)) { close(); open = false; insert("/${s.name} ") } }
+            })
+            PopItem("Connectors (MCP)", Ic.Box) { open = false; Nav.settings = "capabilities" }
+            PopItem("More", Ic.More, submenu = { close ->
+                PopItem("Slash commands", Ic.Slash) { close(); open = false; insert("/") }
+                PopItem("Agent: " + Graph.prefs.agent.replaceFirstChar { it.uppercase() }, Ic.Layers, submenu = { close2 ->
+                    hub.agents.forEach { a -> PopItem(a.replaceFirstChar { it.uppercase() }, checked = Graph.prefs.agent == a) { Graph.prefs.agent = a; close2(); close(); open = false } }
+                })
+                PopItem("Sub-agents", Ic.Layers, value = Helpers.chosen().size.let { if (it == 0) "Off" else "$it on" }, submenu = { close2 -> SubAgentsMenu { close2(); close(); open = false } })
+            })
+        } else Pop(open, { open = false }, Side.Above, minWidth = 250.dp) {
+            PopItem("Add files or photos", Ic.File, hint = "Ctrl+U") { open = false; Pickers.files { attach(it) } }
+            PopItem("Add folder", Ic.Folder) { open = false; Pickers.folder("Add a folder") { attach(listOf(it)) } }
+            PopItem("Slash commands", Ic.Slash) { open = false; insert("/") }
+            PopDivider()
+            PopItem("Skills", Ic.Bulb, submenu = { close ->
+                val skills = hub.skills
+                if (skills.isEmpty()) PopItem("No skills yet", enabled = false)
+                skills.take(20).forEach { s -> PopItem(s.name, sub = s.description?.take(80)) { close(); open = false; insert("/${s.name} ") } }
+            })
+            PopItem("Agent", Ic.Layers, value = Graph.prefs.agent.replaceFirstChar { it.uppercase() }, submenu = { close ->
+                hub.agents.forEach { a ->
+                    PopItem(a.replaceFirstChar { it.uppercase() }, sub = when (a) { "build" -> "Edits files and runs commands"; "plan" -> "Reads and plans, changes nothing"; else -> null }, checked = Graph.prefs.agent == a) {
+                        Graph.prefs.agent = a; close(); open = false
+                    }
+                }
+            })
+            PopItem("Sub-agents", Ic.Layers, value = Helpers.chosen().size.let { if (it == 0) "Off" else "$it on" }, submenu = { close -> SubAgentsMenu { close(); open = false } })
+            PopItem("Connectors (MCP)", Ic.Box) { open = false; Nav.settings = "capabilities" }
+        }
+    }
+}
+
+/** Claude's picker: the four latest models with number keys, Effort and More models to the side. */
+@Composable
+fun ModelPicker() {
+    val c = Oc.c
+    val prefs = Graph.prefs
+    val hub = Graph.hub
+    var open by remember { mutableStateOf(false) }
+    val pick = hub.pick
+    val visible = hub.picks.filter { it.key !in prefs.hiddenModelSet }
+    val top = (prefs.recentModelList.mapNotNull { k -> visible.firstOrNull { it.key == k } } + listOfNotNull(pick) + visible).distinct().take(4)
+    val mega = prefs.megaEnabled && prefs.megaArmed
+    fun choose(p: Pick) {
+        prefs.megaArmed = false
+        prefs.providerId = p.provider.id; prefs.modelId = p.model.id
+        if (prefs.variant !in p.model.variantNames) prefs.variant = ""
+        prefs.useModel(p.key); open = false
+    }
+    Box {
+        Row(Modifier.hoverTap(Oc.round(8.dp), open) { open = true }.padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt(if (mega) "Mega search" else pick?.label ?: "Pick a model", size = 15.sp, maxLines = 1, modifier = Modifier.widthIn(max = 260.dp))
+            if (mega) Txt("  beta", size = 15.sp, color = c.textDim)
+            else if (prefs.variant.isNotBlank()) Txt("  " + Levels.title(prefs.variant), size = 15.sp, color = c.textDim)
+        }
+        Pop(open, { open = false }, Side.Above, width = 340.dp, onKey = { e ->
+            if (e.type == KeyEventType.KeyDown) {
+                val n = when (e.key) { Key.One -> 0; Key.Two -> 1; Key.Three -> 2; Key.Four -> 3; else -> -1 }
+                if (n in top.indices) { choose(top[n]); true } else false
+            } else false
+        }) {
+            top.forEachIndexed { i, p ->
+                PopItem(p.label, sub = p.provider.name + (if (p.model.id.endsWith("-free")) " · free" else ""), hint = "${i + 1}", checked = !mega && p == pick) { choose(p) }
+            }
+            if (top.isEmpty()) PopItem("No models yet", sub = "Add a provider in Settings → Models", enabled = false)
+            // saved setups: one click switches model, agent and permission mode together
+            app.cloudzen.data.Profiles.all().takeIf { it.isNotEmpty() }?.let { list ->
+                PopDivider()
+                list.forEach { pr ->
+                    PopItem(pr.name, sub = "Profile: " + listOf(pr.agent, pr.perm).filter { it.isNotBlank() }.joinToString(", "), checked = !mega && app.cloudzen.data.Profiles.isCurrent(pr)) {
+                        prefs.megaArmed = false; app.cloudzen.data.Profiles.apply(pr); open = false
+                    }
+                }
+            }
+            if (prefs.megaEnabled) {
+                PopDivider()
+                PopItem("Mega search  beta", sub = "Searches the web for a long time, up to your limits", checked = mega) { prefs.megaArmed = true; open = false }
+            }
+            PopDivider()
+            val variants = Levels.ordered(pick?.model)
+            PopItem("More models", submenu = { close ->
+                var q by remember { mutableStateOf("") }
+                val qf = remember { FocusRequester() }
+                Field(q, { q = it }, "Search models", Modifier.width(300.dp).padding(horizontal = 10.dp, vertical = 8.dp).focusRequester(qf), size = 14)
+                LaunchedEffect(Unit) { runCatching { qf.requestFocus() } }
+                visible.filter { q.isBlank() || it.label.contains(q, true) || it.provider.name.contains(q, true) }
+                    .groupBy { it.provider.name }.forEach { (prov, list) ->
+                        PopHeader(prov)
+                        list.forEach { p -> PopItem(p.label, checked = p == pick) { choose(p); close() } }
+                    }
+            })
+            PopItem("Sub-agents", value = Helpers.chosen().size.let { if (it == 0) "Off" else "$it on" }, submenu = { close -> SubAgentsMenu { close(); open = false } })
+
+            if (variants.isNotEmpty() || pick?.model?.reasoning == true) PopItem("Effort", value = Levels.title(prefs.variant), submenu = { close ->
+                EffortMenu(pick) { close(); open = false }
+            })
+            PopItem("Manage models…", Ic.Settings) { open = false; Nav.settings = "models" }
+        }
+    }
+}
+
+/** Reasoning levels with what each is for, and the tester that asks the model at each level and keeps the ones it answers. */
+@Composable
+private fun EffortMenu(pick: app.cloudzen.data.Pick?, done: () -> Unit) {
+    val prefs = Graph.prefs
+    val scope = rememberCoroutineScope()
+    val pid = pick?.provider?.id ?: return
+    val mid = pick.model.id
+    val testing = Levels.running == "$pid/$mid"
+    PopHeader("Reasoning level")
+    PopItem("Auto", sub = "Let the model decide", checked = prefs.variant.isBlank()) { prefs.variant = ""; done() }
+    val names = Levels.ordered(pick.model)
+    val shown = if (testing) (names + Levels.TESTED).distinct().sortedBy { n -> Levels.ALL.indexOfFirst { it.id == n } } else names
+    shown.forEach { n ->
+        val lv = Levels.of(n)
+        val r = Levels.result(pid, mid, n)
+        PopItem(
+            lv.title, sub = (r as? Levels.Result.Failed)?.why ?: lv.sub.ifBlank { null },
+            value = when (r) { is Levels.Result.Running -> "…"; is Levels.Result.Works -> "Works"; is Levels.Result.Failed -> "Refused"; null -> null },
+            checked = prefs.variant == n, danger = r is Levels.Result.Failed,
+        ) { if (!testing) { prefs.variant = n; done() } }
+    }
+    PopDivider()
+    PopItem(if (testing) "Testing levels…" else "Test levels", sub = "Asks the model once at each level and keeps the ones it answers", enabled = !testing) {
+        scope.launch { Levels.test(pid, mid) }
+    }
+}
+
+/** Manual / Auto, like Claude's permission mode under the field. */
+@Composable
+private fun PermissionChip() {
+    val prefs = Graph.prefs
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.hoverTap(Oc.round(8.dp), open) { open = true }.padding(horizontal = 9.dp, vertical = 6.dp)) {
+            Txt(if (prefs.permMode == "auto") "Auto" else "Manual", size = 15.sp)
+        }
+        Pop(open, { open = false }, Side.Above, width = 290.dp) {
+            PopHeader("Permission mode")
+            PopItem("Manual", sub = "CloudZen asks before running commands or editing files.", checked = prefs.permMode != "auto") { prefs.permMode = "manual"; open = false }
+            PopItem("Auto", sub = "CloudZen goes on by itself and never stops to ask.", checked = prefs.permMode == "auto") { prefs.permMode = "auto"; open = false }
+        }
+    }
+}
+
+/** A small ring of how full the context window is; a click opens the Context panel. */
+@Composable
+private fun ContextRing(sessionId: String) {
+    val c = Oc.c
+    val ctx = contextOf(sessionId)
+    Box(Modifier.size(30.dp).hoverTap(Oc.round(8.dp)) { Nav.toggle("context") }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(16.dp)) {
+            val sw = 2.4.dp.toPx()
+            drawArc(c.border, 0f, 360f, false, Offset(sw / 2, sw / 2), Size(size.width - sw, size.height - sw), style = Stroke(sw))
+            drawArc(if (ctx.share > 0.85f) c.warn else c.link, -90f, 360f * ctx.share, false, Offset(sw / 2, sw / 2), Size(size.width - sw, size.height - sw), style = Stroke(sw, cap = StrokeCap.Round))
+        }
+    }
+}
+
+/** How full a session's context is: the last reply's input tokens against the model's window. */
+data class ContextUse(val used: Long, val limit: Long) {
+    val share get() = if (limit > 0) (used.toFloat() / limit).coerceIn(0f, 1f) else 0f
+}
+
+fun contextOf(sessionId: String): ContextUse {
+    val hub = Graph.hub
+    val last = hub.chat(sessionId).messages.lastOrNull { !it.info.isUser && it.info.tokens != null }?.info
+    val t = last?.tokens
+    val used = t?.let { it.input + it.cache.read + it.cache.write + it.output } ?: 0
+    val limit = hub.picks.firstOrNull { it.model.id == last?.modelName && it.provider.id == last.providerName }?.model?.limit?.context
+        ?: hub.pick?.model?.limit?.context ?: 0
+    return ContextUse(used, limit)
+}
+
+/** A suggestion for chats only starts the sentence: it goes into the field, not straight to the model. */
+object ComposerPrefill { var text by mutableStateOf<String?>(null) }
+
+/** Files waiting to go with the next message: picked with +, pasted, or dropped anywhere on the window. */
+object Draft {
+    val files = androidx.compose.runtime.mutableStateListOf<String>()
+    fun add(paths: List<String>) { paths.filter { it !in files }.forEach { files.add(it) } }
+    /** Text picked out of the chat ("Attach selection as context"): sent as quotes before your message. */
+    val quotes = androidx.compose.runtime.mutableStateListOf<String>()
+    /** Text to put in the input (editing a sent message); the input takes it and clears this. */
+    var setText by androidx.compose.runtime.mutableStateOf<String?>(null)
+    fun quote(s: String) { if (s !in quotes) quotes.add(s) }
+    fun withQuotes(text: String): String =
+        if (quotes.isEmpty()) text else (quotes.joinToString("\n\n") { q -> q.lines().joinToString("\n") { "> $it" } } + "\n\n" + text).trim()
+}
+
+/** Files dropped on this area join the next message. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.fileDrop(): Modifier = this.then(
+    Modifier.dragAndDropTarget(shouldStartDragAndDrop = { true }, target = object : androidx.compose.ui.draganddrop.DragAndDropTarget {
+        override fun onDrop(event: androidx.compose.ui.draganddrop.DragAndDropEvent): Boolean {
+            val t = (event.nativeEvent as? java.awt.dnd.DropTargetDropEvent)?.transferable ?: return false
+            val paths = app.cloudzen.data.Attachments.from(t)
+            Draft.add(paths)
+            return paths.isNotEmpty()
+        }
+    }),
+)
+
+/** Quotes from the chat above the field: a line on the left, two lines of the text, × removes one. */
+@Composable
+private fun QuoteRow() {
+    val c = Oc.c
+    Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        Draft.quotes.toList().forEach { q ->
+            key(q) {
+                Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(2.dp).fillMaxHeight().clip(Oc.pill).background(c.accent.copy(alpha = 0.7f)))
+                    Spacer(Modifier.width(10.dp))
+                    Txt(q, size = 13.sp, color = c.textDim, maxLines = 2, raw = true, modifier = Modifier.weight(1f))
+                    Box(Modifier.size(22.dp).hoverTap(Oc.pill) { Draft.quotes.remove(q) }, contentAlignment = Alignment.Center) { Icon(Ic.Close, 11.dp, c.textDim) }
+                }
+            }
+        }
+    }
+}
+
+/** The files above the field: pictures as small previews, the rest as a name with an icon; × removes one. */
+@Composable
+private fun AttachRow() {
+    val c = Oc.c
+    if (Draft.files.isEmpty()) return
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        Draft.files.toList().forEach { path ->
+            key(path) {
+                val a = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(Unit) { a.animateTo(1f, tween(130)) }
+                val f = java.io.File(path)
+                Box(Modifier.graphicsLayer { alpha = a.value; val s = 0.9f + 0.1f * a.value; scaleX = s; scaleY = s }) {
+                    if (app.cloudzen.data.Attachments.isImage(path)) {
+                        val img = rememberImage(path)
+                        Box(Modifier.size(64.dp).clip(Oc.round(10.dp)).background(c.surfaceHigh).border(1.dp, c.border, Oc.round(10.dp)).hoverTap(Oc.round(10.dp)) { Lightbox.src = path }) {
+                            if (img != null) androidx.compose.foundation.Image(img, f.name, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        }
+                    } else Row(
+                        Modifier.height(44.dp).clip(Oc.round(10.dp)).background(c.surfaceHigh).border(1.dp, c.border, Oc.round(10.dp)).padding(start = 10.dp, end = 30.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(if (f.isDirectory) Ic.Folder else iconFor(f.name), 16.dp, c.textDim)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Txt(f.name, size = 13.sp, maxLines = 1, modifier = Modifier.widthIn(max = 200.dp))
+                            Txt(if (f.isDirectory) "Folder" else size(f.length()), size = 11.sp, color = c.textDim)
+                        }
+                    }
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp).clip(Oc.pill).background(c.bg.copy(alpha = 0.85f))
+                            .hoverTap(Oc.pill) { Draft.files.remove(path) },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Ic.Close, 11.dp, c.text) }
+                    // a pencil beside the cross: draw on the picture to show what you mean, or crop it, before it goes
+                    if (app.cloudzen.data.Attachments.isImage(path)) Box(
+                        Modifier.align(Alignment.BottomEnd).padding(3.dp).size(20.dp).clip(Oc.pill).background(c.bg.copy(alpha = 0.85f))
+                            .hoverTap(Oc.pill) {
+                                PhotoEdit.onDone = { n -> Draft.files.indexOf(path).takeIf { it >= 0 }?.let { Draft.files[it] = n } }
+                                PhotoEdit.path = path
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Ic.Edit, 11.dp, c.text) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The sub-agents, in the model picker and in +: each one switched on or off with a click, "Add a
+ * sub-agent" lists the models that aren't helpers yet (a click adds it and opens its name and role).
+ */
+@Composable
+private fun SubAgentsMenu(done: () -> Unit) {
+    val prefs = Graph.prefs
+    val scope = rememberCoroutineScope()
+    val known = Helpers.known()
+    if (known.isEmpty()) PopItem("No sub-agents yet", sub = "Add one: it gets a model, a name and a role", enabled = false)
+    known.forEach { p ->
+        val (n, r) = Helpers.meta(p.key)
+        PopItem(n.ifBlank { p.label }, sub = listOf(r, if (n.isNotBlank()) p.label else "").filter { it.isNotBlank() }.joinToString("  ·  ").ifBlank { p.provider.name },
+            checked = p.key in prefs.helperModelList) { prefs.toggleHelper(p.key); scope.launch { Helpers.sync() } }
+    }
+    PopDivider()
+    PopItem("Add a sub-agent", Ic.Plus, submenu = { _ ->
+        var q by remember { mutableStateOf("") }
+        Field(q, { q = it }, "Search models", Modifier.width(300.dp).padding(horizontal = 10.dp, vertical = 8.dp), size = 14)
+        Graph.hub.picks.filter { it.key !in prefs.hiddenModelSet && it.key !in known.map { k -> k.key } && (q.isBlank() || it.label.contains(q, true)) }.take(30).forEach { p ->
+            PopItem(p.label, sub = p.provider.name + "  ·  " + Helpers.cost(p)) {
+                prefs.toggleHelper(p.key); Helpers.justAdded = p.key; scope.launch { Helpers.sync() }; done()
+            }
+        }
+    })
+    PopItem("Names, roles and settings…", Ic.Settings) { done(); Nav.settings = "helpers" }
+}
+
+
+/** Above the input in Code: the folder and, in a git repo, its branch. A click opens the Git panel. */
+@Composable
+private fun ComposerChips(dir: String, sessionId: String?, folder: Boolean) {
+    val c = Oc.c
+    val branch by androidx.compose.runtime.produceState<String?>(null, dir) {
+        value = runCatching { app.cloudzen.data.Git.status(dir).takeIf { it.repo }?.branch }.getOrNull()
+    }
+    fun open() { if (sessionId != null) GitUi.id = sessionId else GitUi.dir = dir }
+    Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        // on the home screen the folder already has its switcher under the field: only the branch here
+        listOfNotNull((Ic.Folder to java.io.File(dir).name.ifBlank { dir }).takeIf { folder }, branch?.let { Ic.Fork to it }).forEach { (ic, t) ->
+            Row(
+                Modifier.clip(Oc.pill).border(1.dp, c.border, Oc.pill).hoverTap(Oc.pill) { open() }.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(ic, 14.dp, c.textDim); Spacer(Modifier.width(7.dp))
+                Txt(t, size = 13.sp, maxLines = 1, raw = true)
+            }
+        }
+    }
+}

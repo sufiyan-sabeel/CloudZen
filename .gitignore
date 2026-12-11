@@ -1,0 +1,20 @@
+# build output
+build/
+out/
+dist/
+.gradle/
+.kotlin/
+
+# local machine settings
+local.properties
+*.iml
+.idea/
+
+# signing material and installers — never commit these
+*.jks
+*.keystore
+*.apk
+*.aab
+*.msi
+*.dmg
+*.AppImage
