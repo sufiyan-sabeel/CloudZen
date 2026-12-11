@@ -61,8 +61,8 @@ jobs:
         shell: bash
         run: |
           ./gradlew packageMsi createDistributable --no-daemon
-          mkdir -p ../../out
-          cp build/compose/binaries/main/msi/*.msi "../../out/CloudZen-desktop-$TAG-windows-x64.msi"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp build/compose/binaries/main/msi/*.msi "$GITHUB_WORKSPACE/out/CloudZen-desktop-$TAG-windows-x64.msi"
           cd build/compose/binaries/main/app
           7z a -tzip "$GITHUB_WORKSPACE/out/CloudZen-desktop-$TAG-windows-x64.zip" CloudZen > /dev/null
 
@@ -70,8 +70,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           ./gradlew packageDmg --no-daemon
-          mkdir -p ../../out
-          cp build/compose/binaries/main/dmg/*.dmg "../../out/CloudZen-desktop-$TAG-${{ matrix.name }}.dmg"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp build/compose/binaries/main/dmg/*.dmg "$GITHUB_WORKSPACE/out/CloudZen-desktop-$TAG-${{ matrix.name }}.dmg"
 
       - name: jpackage log
         if: failure()
