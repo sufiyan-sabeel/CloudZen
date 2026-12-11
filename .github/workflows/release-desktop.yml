@@ -85,6 +85,8 @@ jobs:
 
   release:
     needs: build
+    # publish whatever was built: one cancelled runner should not hide the other platforms
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
