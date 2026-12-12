@@ -11,13 +11,11 @@ class AppIcon(val id: String, val label: String, val component: String, val bg: 
 /** The app's icon set: each one is a separate activity-alias in the manifest. */
 object AppIcons {
     val all = listOf(
-        // CloudZen: the cloud over a zen line, on graphite, paper and teal
-        AppIcon("cloudzen_dark", "CloudZen", "com.sabeel.cloudzen.IconCloudZenDark", Color(0xFF0E0F13), R.drawable.ic_fg_cloudzen),
-        AppIcon("cloudzen_light", "CloudZen · light", "com.sabeel.cloudzen.IconCloudZenLight", Color(0xFFF4F5F7), R.drawable.ic_fg_cloudzen_ink),
-        AppIcon("cloudzen_teal", "CloudZen · teal", "com.sabeel.cloudzen.IconCloudZenTeal", Color(0xFF2B8A96), R.drawable.ic_fg_cloudzen),
+        // the CloudZen mark: a cloud with a brain inside
+        AppIcon("cloudzen", "CloudZen", "com.sabeel.cloudzen.IconCloudZen", Color(0xFF1B1D21), R.mipmap.ic_cloudzen_fg),
     )
 
-    const val DEFAULT = "cloudzen_dark"
+    const val DEFAULT = "cloudzen"
 
     /** Enables the chosen alias and disables the rest; the app doesn't restart. */
     fun apply(ctx: Context, id: String) {

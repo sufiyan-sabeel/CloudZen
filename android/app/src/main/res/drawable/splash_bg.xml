@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cold-start window: the CloudZen mark on the app background, before Compose draws. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/bg_dark" />
+    <item
+        android:width="220dp"
+        android:height="220dp"
+        android:gravity="center">
+        <bitmap android:src="@drawable/brand_cloudzen" android:gravity="fill" />
+    </item>
+</layer-list>

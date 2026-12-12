@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- CloudZen mark: the cloud with the brain inside, drawn at 88% of the canvas so every
+     launcher mask (circle, squircle, rounded square) shows it whole. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_bg_cloudzen" />
-    <foreground android:drawable="@drawable/ic_fg_cloudzen" />
-    <monochrome android:drawable="@drawable/ic_fg_cloudzen" />
+    <foreground android:drawable="@mipmap/ic_cloudzen_fg" />
+    <monochrome android:drawable="@mipmap/ic_cloudzen_mono" />
 </adaptive-icon>

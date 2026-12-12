@@ -113,7 +113,7 @@ fun Onboarding() {
     // "Start": first the cloud calls you in, then the home screen
     fun finish(acc: String) { if (entering == null) entering = acc }
     fun finishNow(acc: String) {
-        val chosen = icon ?: "cloudzen_dark"
+        val chosen = icon ?: "cloudzen"
         if (chosen != null && chosen != prefs.appIcon) { prefs.appIcon = chosen; runCatching { AppIcons.apply(ctx, chosen) } }
         prefs.loginSeen = true
         prefs.onboarded = true
@@ -159,7 +159,7 @@ fun Onboarding() {
             when (s) {
                 in 0 until TOUR -> TourStep(s)
                 TOUR -> YouStep()
-                TOUR + 1 -> SetupStep(icon ?: "cloudzen_dark") { icon = it }
+                TOUR + 1 -> SetupStep(icon ?: "cloudzen") { icon = it }
                 TOUR + 2 -> AccessStep()
                 else -> AccountStep(rt, account) { a -> if (ready) finish(a) else account = a }
             }
@@ -484,13 +484,13 @@ private fun SetupStep(icon: String, onIcon: (String) -> Unit) {
         Txt("Icon on your home screen", Modifier.padding(horizontal = 24.dp), size = 14.sp, color = c.textDim)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            AppIcons.all.filter { it.id == "cloudzen_dark" || it.id == "cloudzen_light" }.forEach { ic ->
+            AppIcons.all.filter { it.id == "cloudzen" }.forEach { ic ->
                 val sel = icon == ic.id
                 Column(Modifier.clip(Oc.round(16.dp)).tap(scale = 0.95f) { onIcon(ic.id) }.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(ic.bg).border(if (sel) 3.dp else 1.dp, if (sel) c.link else c.border, CircleShape), contentAlignment = Alignment.Center) {
                         androidx.compose.foundation.Image(painterResource(ic.fgRes), null, Modifier.requiredSize(96.dp))
                     }
-                    Txt(if (ic.id == "cloudzen_light") "Light" else "Dark", Modifier.padding(top = 6.dp), size = 13.sp, color = if (sel) c.link else c.text)
+                    Txt("App icon", Modifier.padding(top = 6.dp), size = 13.sp, color = if (sel) c.link else c.text)
                 }
             }
         }

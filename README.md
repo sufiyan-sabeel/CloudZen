@@ -1,5 +1,7 @@
 # CloudZen
 
+<img src="docs/brand.png" width="240" alt="CloudZen: a robot running through clouds with code brackets">
+
 **AI workspace. Anywhere.**
 
 CloudZen runs a full OpenCode server on your own hardware: inside a proot

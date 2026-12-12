@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-beta.2 — 2026-12-12
+
+### Changed
+- New app icon: the CloudZen mark, a cloud with a brain inside, on every
+  platform (Android adaptive icon with a themed-icon layer, and the desktop
+  `.png`, `.ico` and `.icns`).
+- The launcher icon picker now offers one icon instead of three colour variants.
+- Android cold start shows the CloudZen robot artwork before the app draws.
+- Android version `1.0.0-beta.2` (versionCode 3).
+
 ## 1.0.0-beta.1 — 2026-12-11
 
 First release with both apps in one repository and one release.
